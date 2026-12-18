@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -95,5 +97,25 @@ func TestOtherHostIsNotOwnSite(t *testing.T) {
 	code, _, _ := links("-attempts", "1", "-site", "https://example.invalid/", dir)
 	if code != 1 || len(asked()) != 1 {
 		t.Fatalf("exit %d asked %v", code, asked())
+	}
+}
+
+// A URL is mapped to dir/<url minus base>; with no base, or another base, the
+// whole URL would be taken as a path ("https:/host/x.json" under dir), so a
+// file at that odd path must NOT make the URL good.
+func TestBuiltFileRefusesWhatIsNotUnderTheBase(t *testing.T) {
+	dir := t.TempDir()
+	odd := filepath.Join(dir, "https:", "b", "x.json")
+	if err := os.MkdirAll(filepath.Dir(odd), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(odd, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if builtFile(dir, "", "https://b/x.json") {
+		t.Error("no -site: an URL must not be looked up in the build")
+	}
+	if builtFile(dir, "https://a/", "https://b/x.json") {
+		t.Error("an URL of another host must not be looked up in the build")
 	}
 }
