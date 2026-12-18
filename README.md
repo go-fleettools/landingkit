@@ -897,7 +897,7 @@ checks.
 ## Checking every link: `landingkit links`
 
 ```
-landingkit links [-attempts 3] [-wait 3s] [-timeout 25s] public
+landingkit links [-attempts 3] [-wait 3s] [-timeout 25s] [-site https://o.github.io/] public
 ```
 
 Every `http(s)` URL in the **built** site must answer 2xx or 3xx, redirects
@@ -920,6 +920,14 @@ probed (`(via …)`). This is the rewrite go-ndarray/docs#30 made in its own
 checker. The tests prove an existing blob path passes and a missing one fails,
 without ever asking github.com. CI also runs `links` on `example/`, which
 links to a blob page, live.
+
+⛔ **`-site <baseURL>`: an own-site URL passes when the build holds the file.**
+A page that fetches its own data file (`{{ "x.json" | absURL }}`) links to a
+URL that exists only after the deploy, so the live probe answers 404 on the PR
+that adds it. With `-site https://example.github.io/`, a URL under that base
+passes when the matching file (or `<dir>/index.html` for a trailing slash)
+exists in the built directory, without a request. A URL not built is still
+probed live, and without `-site` nothing changes.
 
 `workflows/links.yml` is a template for a landing's link check. It runs
 `go run github.com/go-fleettools/landingkit/cmd/landingkit links public`

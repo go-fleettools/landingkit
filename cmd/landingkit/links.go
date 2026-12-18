@@ -8,7 +8,9 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -105,6 +107,48 @@ func siteURLs(dir string) ([]string, error) {
 	return urls, err
 }
 
+// builtFile reports whether u, a URL under the site's own base (-site), names
+// a file that exists in the BUILT directory dir: "<base>x/y.json" is dir/x/y.json,
+// and "<base>x/" or "<base>x" is dir/x/index.html (Hugo's pretty URLs).
+//
+// ⛔ WHY: the check used to ask the LIVE site about its own URLs. A change that
+// adds a file (a data file the page fetches, a new page) links to a URL that
+// answers 404 until the change deploys, so the check failed on the very pull
+// request that adds the target, and the only ways out were to hide the link
+// from the checker or to merge red (go-tex.github.io#277). The built directory
+// IS what will be served, so a file there makes the link good; a URL that is
+// not there is still asked of the live site, because a site can also link to
+// pages deployed from elsewhere.
+//
+// The path is cleaned (path.Clean on a rooted path cannot climb out of dir); a
+// query or fragment is ignored.
+func builtFile(dir, base, u string) bool {
+	if base == "" {
+		return false
+	}
+	rest, ok := strings.CutPrefix(u, base)
+	if !ok {
+		return false
+	}
+	rest = tailRE.ReplaceAllString(rest, "")
+	if dec, err := url.PathUnescape(rest); err == nil {
+		rest = dec
+	}
+	dirPath := strings.HasSuffix(rest, "/") || rest == ""
+	rest = path.Clean("/" + rest)[1:]
+	if rest == "" {
+		rest = "index.html"
+	} else if dirPath {
+		rest += "/index.html"
+	}
+	for _, name := range []string{rest, rest + "/index.html"} {
+		if st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); err == nil && st.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
+}
+
 // status is the HTTP status of one GET, following redirects, or 0 when there
 // was no answer at all (curl's 000), and the wait the server asked for in a
 // Retry-After header (0 when it gave none).
@@ -160,6 +204,7 @@ func cmdLinks(args []string, stdout, stderr io.Writer) int {
 	wait := fl.Duration("wait", 3*time.Second, "pause between tries")
 	timeout := fl.Duration("timeout", 25*time.Second, "time allowed per request")
 	maxWait := fl.Duration("max-retry-after", 60*time.Second, "the longest Retry-After honoured; a rate-limited link waits at most this long per try")
+	site := fl.String("site", "", "the site's own base URL (e.g. https://example.github.io/): a URL under it passes when the file exists in <built-site-dir>, without asking the network; one that does not is still probed")
 	fl.Usage = func() {
 		fmt.Fprint(stderr, "usage: landingkit links [flags] <built-site-dir>\n")
 		fl.PrintDefaults()
@@ -189,6 +234,10 @@ func cmdLinks(args []string, stdout, stderr io.Writer) int {
 	for _, u := range urls {
 		// img.shields.io renders anything asked of it and proves nothing.
 		if strings.Contains(u, "img.shields.io") {
+			continue
+		}
+		if builtFile(fl.Arg(0), *site, u) {
+			fmt.Fprintf(stdout, "  ok   built %s\n", u)
 			continue
 		}
 		p, code, limited := probe(u), 0, false
