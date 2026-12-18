@@ -12,4 +12,4 @@ module github.com/go-fleettools/landingkit
 //
 // 1.27.4: GO-2026-6859, reachable through stdlib.Close and ReadFrom (the
 // fetches of `links` and `audit`), fixed there.
-go 1.27.4
+go 1.27.5
