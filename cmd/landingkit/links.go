@@ -141,16 +141,38 @@ type deployedOnly []string
 
 func (d *deployedOnly) String() string { return strings.Join(*d, ",") }
 func (d *deployedOnly) Set(v string) error {
-	if v == "" {
-		return errors.New("empty path")
+	p := strings.TrimPrefix(v, "/")
+	if strings.Trim(p, "/") == "" {
+		return errors.New("empty path (\"/\" is the site root, which is never deployed-only)")
 	}
-	*d = append(*d, strings.TrimPrefix(v, "/"))
+	*d = append(*d, p)
 	return nil
+}
+
+// climbs reports whether an own-site path (percent-decoded) holds a ".."
+// segment or a backslash, on every OS: the live site resolves ".." before it
+// answers (RFC 3986 §5.2.4), so a prefix match on the raw text proves nothing
+// about where the request lands, and "\" is a path separator on Windows.
+// Such a path is refused, not cleaned.
+func climbs(rest string) bool {
+	dec, err := url.PathUnescape(rest)
+	if err != nil {
+		return true
+	}
+	if strings.Contains(dec, `\`) {
+		return true
+	}
+	for _, seg := range strings.Split(dec, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 func (d deployedOnly) has(base, u string) bool {
 	rest, ok := ownRest(base, u)
-	if !ok {
+	if !ok || climbs(rest) {
 		return false
 	}
 	for _, p := range d {
@@ -181,19 +203,14 @@ func builtFile(dir, base, u string) bool {
 	if !ok {
 		return false
 	}
-	dec, err := url.PathUnescape(rest)
-	if err != nil {
+	if climbs(rest) {
 		return false
 	}
-	rest = dec
+	// climbs refused every path that does not decode, so the error is nil here.
+	rest, _ = url.PathUnescape(rest)
 	// ⛔ A path that climbs ("..", also written %2e%2e) names nothing in the
 	// build: it is refused, not clamped to the root by path.Clean below, which
 	// would turn "/../secret.txt" into "secret.txt" and pass it.
-	for _, seg := range strings.Split(rest, "/") {
-		if seg == ".." {
-			return false
-		}
-	}
 	dirPath := strings.HasSuffix(rest, "/") || rest == ""
 	rest = path.Clean("/" + rest)[1:]
 	if rest == "" {
