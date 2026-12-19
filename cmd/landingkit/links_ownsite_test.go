@@ -286,7 +286,8 @@ func TestDeployedOnlyRefusesMalformedEscape(t *testing.T) {
 // legitimately (and "./old.json" is answered by most servers from the root):
 // it is refused at flag parsing.
 func TestDeployedOnlyRefusesDotAndBackslashEntries(t *testing.T) {
-	for _, v := range []string{".", "./", "/.", "./old.json", "gen/./a", "gen/../a", "..", `gen\a`, `\`} {
+	for _, v := range []string{".", "./", "/.", "./old.json", "gen/./a", "gen/../a", "..", `gen\a`, `\`,
+		"%2e/", "%2E/", "gen/%2e/", "%2e%2e/", "gen/%2E%2E/a", "gen%5c", "gen%5Ca", "gen%2f..%2fa", "%zz"} {
 		code, _, errs := links("-site", "https://o.example/", "-deployed-only", v, "x")
 		if code != 2 || !strings.Contains(errs, "deployed-only") {
 			t.Errorf("-deployed-only %q: exit %d %s", v, code, errs)
