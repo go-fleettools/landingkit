@@ -270,3 +270,14 @@ func TestOwnSiteBackslashIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A malformed escape under a -deployed-only prefix is not asked of the live
+// site either: the server could read it as anything.
+func TestDeployedOnlyRefusesMalformedEscape(t *testing.T) {
+	if (deployedOnly{"gen/"}).has("https://o.example/", "https://o.example/gen/%zz") {
+		t.Error("a malformed escape matched -deployed-only")
+	}
+	if !(deployedOnly{"gen/"}).has("https://o.example/", "https://o.example/gen/a%20b.json") {
+		t.Error("a well-formed path no longer matches -deployed-only")
+	}
+}
