@@ -926,8 +926,14 @@ A page that fetches its own data file (`{{ "x.json" | absURL }}`) links to a
 URL that exists only after the deploy, so the live probe answers 404 on the PR
 that adds it. With `-site https://example.github.io/`, a URL under that base
 passes when the matching file (or `<dir>/index.html` for a trailing slash)
-exists in the built directory, without a request. A URL not built is still
-probed live, and without `-site` nothing changes.
+exists in the built directory, without a request. The built directory ALONE
+decides: a URL under the base whose file is not built FAILS, even if the live
+site still serves a stale copy (it is never asked). A `..` segment (also
+`%2e%2e`) is refused. Files that exist only after deployment are named with
+`-deployed-only <path>` (repeatable; a trailing `/` is a prefix) and are
+probed live. The base is compared with a trailing slash, so
+`https://o.github.io.evil.example/` is not the site. Without `-site` nothing
+changes.
 
 `workflows/links.yml` is a template for a landing's link check. It runs
 `go run github.com/go-fleettools/landingkit/cmd/landingkit links public`

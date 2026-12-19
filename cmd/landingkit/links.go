@@ -107,6 +107,60 @@ func siteURLs(dir string) ([]string, error) {
 	return urls, err
 }
 
+// siteBase is the -site base with a trailing slash, so that "https://o.github.io"
+// does not also claim "https://o.github.io.evil.example/".
+func siteBase(s string) string {
+	if s != "" && !strings.HasSuffix(s, "/") {
+		return s + "/"
+	}
+	return s
+}
+
+// ownRest is the path of u under the site's own base (query and fragment
+// dropped), and whether u is under it at all. The base is compared WITH its
+// trailing slash; the bare origin is the site root.
+func ownRest(base, u string) (string, bool) {
+	base = siteBase(base)
+	if base == "" {
+		return "", false
+	}
+	if u == strings.TrimSuffix(base, "/") {
+		return "", true
+	}
+	rest, ok := strings.CutPrefix(u, base)
+	if !ok {
+		return "", false
+	}
+	return tailRE.ReplaceAllString(rest, ""), true
+}
+
+// deployedOnly lists the paths (under the -site base) that exist only once the
+// site is deployed: they are asked of the live site. A path ending in "/" is a
+// prefix.
+type deployedOnly []string
+
+func (d *deployedOnly) String() string { return strings.Join(*d, ",") }
+func (d *deployedOnly) Set(v string) error {
+	if v == "" {
+		return errors.New("empty path")
+	}
+	*d = append(*d, strings.TrimPrefix(v, "/"))
+	return nil
+}
+
+func (d deployedOnly) has(base, u string) bool {
+	rest, ok := ownRest(base, u)
+	if !ok {
+		return false
+	}
+	for _, p := range d {
+		if rest == p || strings.HasSuffix(p, "/") && strings.HasPrefix(rest, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // builtFile reports whether u, a URL under the site's own base (-site), names
 // a file that exists in the BUILT directory dir: "<base>x/y.json" is dir/x/y.json,
 // and "<base>x/" or "<base>x" is dir/x/index.html (Hugo's pretty URLs).
@@ -116,23 +170,29 @@ func siteURLs(dir string) ([]string, error) {
 // answers 404 until the change deploys, so the check failed on the very pull
 // request that adds the target, and the only ways out were to hide the link
 // from the checker or to merge red (go-tex.github.io#277). The built directory
-// IS what will be served, so a file there makes the link good; a URL that is
-// not there is still asked of the live site, because a site can also link to
-// pages deployed from elsewhere.
+// IS what will be served, so a file there makes the link good and a file NOT
+// there makes it bad (the live site is never asked: a stale deployed copy of a
+// renamed file must not pass). Files that exist only after deployment are named
+// with -deployed-only.
 //
-// The path is cleaned (path.Clean on a rooted path cannot climb out of dir); a
-// query or fragment is ignored.
+// A ".." segment is refused; a query or fragment is ignored.
 func builtFile(dir, base, u string) bool {
-	if base == "" {
-		return false
-	}
-	rest, ok := strings.CutPrefix(u, base)
+	rest, ok := ownRest(base, u)
 	if !ok {
 		return false
 	}
-	rest = tailRE.ReplaceAllString(rest, "")
-	if dec, err := url.PathUnescape(rest); err == nil {
-		rest = dec
+	dec, err := url.PathUnescape(rest)
+	if err != nil {
+		return false
+	}
+	rest = dec
+	// ⛔ A path that climbs ("..", also written %2e%2e) names nothing in the
+	// build: it is refused, not clamped to the root by path.Clean below, which
+	// would turn "/../secret.txt" into "secret.txt" and pass it.
+	for _, seg := range strings.Split(rest, "/") {
+		if seg == ".." {
+			return false
+		}
 	}
 	dirPath := strings.HasSuffix(rest, "/") || rest == ""
 	rest = path.Clean("/" + rest)[1:]
@@ -204,7 +264,9 @@ func cmdLinks(args []string, stdout, stderr io.Writer) int {
 	wait := fl.Duration("wait", 3*time.Second, "pause between tries")
 	timeout := fl.Duration("timeout", 25*time.Second, "time allowed per request")
 	maxWait := fl.Duration("max-retry-after", 60*time.Second, "the longest Retry-After honoured; a rate-limited link waits at most this long per try")
-	site := fl.String("site", "", "the site's own base URL (e.g. https://example.github.io/): a URL under it passes when the file exists in <built-site-dir>, without asking the network; one that does not is still probed")
+	site := fl.String("site", "", "the site's own base URL (e.g. https://example.github.io/): a URL under it is decided by <built-site-dir> ALONE (the live site is never asked); a missing file fails, except under a -deployed-only path")
+	var deployed deployedOnly
+	fl.Var(&deployed, "deployed-only", "with -site: a path under the base (repeatable; a trailing / is a prefix) that exists only once deployed, so it is asked of the live site")
 	fl.Usage = func() {
 		fmt.Fprint(stderr, "usage: landingkit links [flags] <built-site-dir>\n")
 		fl.PrintDefaults()
@@ -236,8 +298,15 @@ func cmdLinks(args []string, stdout, stderr io.Writer) int {
 		if strings.Contains(u, "img.shields.io") {
 			continue
 		}
-		if builtFile(fl.Arg(0), *site, u) {
-			fmt.Fprintf(stdout, "  ok   built %s\n", u)
+		if _, own := ownRest(*site, u); own && !deployed.has(*site, u) {
+			// ⛔ the BUILT directory alone decides: a stale deployed copy of
+			// the file must not make a link to a renamed one pass.
+			if builtFile(fl.Arg(0), *site, u) {
+				fmt.Fprintf(stdout, "  ok   built %s\n", u)
+			} else {
+				fmt.Fprintf(stdout, "  FAIL ---  %s  (own-site URL, no such file in the built site)\n", u)
+				failed++
+			}
 			continue
 		}
 		p, code, limited := probe(u), 0, false
