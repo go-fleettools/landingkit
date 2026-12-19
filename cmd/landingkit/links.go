@@ -206,11 +206,8 @@ func builtFile(dir, base, u string) bool {
 	if climbs(rest) {
 		return false
 	}
-	dec, err := url.PathUnescape(rest)
-	if err != nil {
-		return false
-	}
-	rest = dec
+	// climbs refused every path that does not decode, so the error is nil here.
+	rest, _ = url.PathUnescape(rest)
 	// ⛔ A path that climbs ("..", also written %2e%2e) names nothing in the
 	// build: it is refused, not clamped to the root by path.Clean below, which
 	// would turn "/../secret.txt" into "secret.txt" and pass it.
