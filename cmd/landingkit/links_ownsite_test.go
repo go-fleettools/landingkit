@@ -134,10 +134,22 @@ func TestOwnSiteTraversalIsRefused(t *testing.T) {
 	}
 }
 
+// A malformed percent-escape names nothing (it must not decay to the root
+// page), and the allow-list never claims a URL of another host.
+func TestMalformedEscapeAndForeignHostAreRefused(t *testing.T) {
+	dir := site(t, map[string]string{"index.html": `x`})
+	if builtFile(dir, "https://o.example/", "https://o.example/%zz") {
+		t.Error("a malformed escape passed as the root page")
+	}
+	if (deployedOnly{""}).has("https://o.example/", "https://other.example/x") {
+		t.Error("the allow-list claimed a URL of another host")
+	}
+}
+
 // The base is compared with its trailing slash: a host that merely starts with
 // the site's is not the site.
 func TestSiteBaseIsNormalised(t *testing.T) {
-	dir := site(t, map[string]string{"index.html": `x`, "f.json": `{}`})
+	dir := site(t, map[string]string{"index.html": `x`, "f.json": `{}`, ".evil.example/f.json": `{}`})
 	if !builtFile(dir, "https://o.github.io", "https://o.github.io/f.json") || !builtFile(dir, "https://o.github.io", "https://o.github.io") {
 		t.Error("a base without a slash must still claim its own URLs")
 	}
