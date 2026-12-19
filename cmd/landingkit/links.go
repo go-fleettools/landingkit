@@ -145,6 +145,14 @@ func (d *deployedOnly) Set(v string) error {
 	if strings.Trim(p, "/") == "" {
 		return errors.New("empty path (\"/\" is the site root, which is never deployed-only)")
 	}
+	if strings.Contains(p, `\`) {
+		return fmt.Errorf("%q holds a backslash: it can never match an own-site path", v)
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "." || seg == ".." {
+			return fmt.Errorf("%q holds a %q segment: it can never match an own-site path", v, seg)
+		}
+	}
 	*d = append(*d, p)
 	return nil
 }
