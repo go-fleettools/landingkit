@@ -929,9 +929,11 @@ passes when the matching file (or `<dir>/index.html` for a trailing slash)
 exists in the built directory, without a request. The built directory ALONE
 decides: a URL under the base whose file is not built FAILS, even if the live
 site still serves a stale copy (it is never asked). A `..` segment (also
-`%2e%2e`) is refused. Files that exist only after deployment are named with
-`-deployed-only <path>` (repeatable; a trailing `/` is a prefix) and are
-probed live. The base is compared with a trailing slash, so
+`%2e%2e`) or a backslash (on every OS) is refused, also for a path under a
+`-deployed-only` prefix (`gen/../old.json` is never probed live). Files that
+exist only after deployment are named with
+`-deployed-only <path>` (repeatable; a trailing `/` is a prefix; `/` alone is
+refused) and are probed live. The base is compared with a trailing slash, so
 `https://o.github.io.evil.example/` is not the site. Without `-site` nothing
 changes.
 

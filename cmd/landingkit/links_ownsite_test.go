@@ -203,3 +203,70 @@ func TestBuiltFileRefusesWhatIsNotUnderTheBase(t *testing.T) {
 		t.Error("an URL of another host must not be looked up in the build")
 	}
 }
+
+// The follow-up of the review of #57: with -deployed-only gen/, the link
+// "gen/../old.json" matches the prefix but the live site resolves it to
+// /old.json, where a stale deployed copy answers 200. It must fail, and the
+// live site must not be asked.
+func TestDeployedOnlyPrefixDoesNotLaunderDotDot(t *testing.T) {
+	sleepOld := sleep
+	sleep = func(time.Duration) {}
+	defer func() { sleep = sleepOld }()
+	var asked []string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.URL.Path)
+		mu.Unlock()
+		if r.URL.Path == "/old.json" {
+			w.Write([]byte("{}"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	for _, p := range []string{"gen/../old.json", "gen/%2e%2e/old.json", "gen/%2E%2E/old.json", "gen/..%2fold.json"} {
+		mu.Lock()
+		asked = nil
+		mu.Unlock()
+		dir := site(t, map[string]string{
+			"index.html": `<a href="` + srv.URL + `/` + p + `">old</a>`,
+			"new.json":   `{}`,
+		})
+		code, out, errs := links("-attempts", "1", "-site", srv.URL+"/", "-deployed-only", "gen/", dir)
+		if code == 0 || !strings.Contains(out, "FAIL") {
+			t.Errorf("%s: a stale deployed file passed: exit %d\n%s%s", p, code, out, errs)
+		}
+		mu.Lock()
+		n := len(asked)
+		mu.Unlock()
+		if n != 0 {
+			t.Errorf("%s: the live site was asked %v", p, asked)
+		}
+	}
+}
+
+// "-deployed-only /" is an empty entry that can only be a mistake.
+func TestDeployedOnlyRootIsRefused(t *testing.T) {
+	for _, v := range []string{"/", "//"} {
+		code, _, errs := links("-site", "https://o.example/", "-deployed-only", v, "x")
+		if code != 2 || !strings.Contains(errs, "deployed-only") {
+			t.Errorf("-deployed-only %q: exit %d %s", v, code, errs)
+		}
+	}
+}
+
+// A backslash in an own-site path is refused on every OS: where it is a path
+// separator, "..\secret.txt" would climb out of the build directory.
+func TestOwnSiteBackslashIsRefused(t *testing.T) {
+	dir := site(t, map[string]string{"index.html": `x`, "secret.txt": `s`, "a/b.txt": `s`})
+	const base = "https://o.example/"
+	for _, u := range []string{base + `..\secret.txt`, base + `a\..\secret.txt`, base + `a%5Cb.txt`, base + `a%5c..%5csecret.txt`, base + `a\b.txt`, base + `a/..\secret.txt`, base + `a/%5c..%5csecret.txt`} {
+		if builtFile(dir, base, u) {
+			t.Errorf("%s passed", u)
+		}
+		if (deployedOnly{"a/"}).has(base, u) {
+			t.Errorf("%s matched -deployed-only", u)
+		}
+	}
+}
