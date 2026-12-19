@@ -141,11 +141,26 @@ type deployedOnly []string
 
 func (d *deployedOnly) String() string { return strings.Join(*d, ",") }
 func (d *deployedOnly) Set(v string) error {
-	p := strings.TrimPrefix(v, "/")
+	raw := strings.TrimPrefix(v, "/")
+	// The link is judged decoded (climbs), so the entry is too: %2e/ is "./"
+	// and %2f/ is "//". p is the decoded entry; raw is what is stored and
+	// matched against links.
+	p, err := url.PathUnescape(raw)
+	if err != nil {
+		return fmt.Errorf("%q is not a valid percent-encoded path: %v", v, err)
+	}
 	if strings.Trim(p, "/") == "" {
 		return errors.New("empty path (\"/\" is the site root, which is never deployed-only)")
 	}
-	*d = append(*d, p)
+	if strings.Contains(p, `\`) {
+		return fmt.Errorf("%q holds a backslash: it can never match an own-site path", v)
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "." || seg == ".." {
+			return fmt.Errorf("%q holds a %q segment: it can never match an own-site path", v, seg)
+		}
+	}
+	*d = append(*d, raw)
 	return nil
 }
 

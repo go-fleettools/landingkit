@@ -281,3 +281,24 @@ func TestDeployedOnlyRefusesMalformedEscape(t *testing.T) {
 		t.Error("a well-formed path no longer matches -deployed-only")
 	}
 }
+
+// An entry with a "." or ".." segment or a backslash can never match a link
+// legitimately (and "./old.json" is answered by most servers from the root):
+// it is refused at flag parsing.
+func TestDeployedOnlyRefusesDotAndBackslashEntries(t *testing.T) {
+	for _, v := range []string{".", "./", "/.", "./old.json", "gen/./a", "gen/../a", "..", `gen\a`, `\`,
+		"%2e/", "%2E/", "gen/%2e/", "%2e%2e/", "gen/%2E%2E/a", "gen%5c", "gen%5Ca", "gen%2f..%2fa", "%zz", "%2f", "%2F", "%2f/", "%2F%2f"} {
+		code, _, errs := links("-site", "https://o.example/", "-deployed-only", v, "x")
+		if code != 2 || !strings.Contains(errs, "deployed-only") {
+			t.Errorf("-deployed-only %q: exit %d %s", v, code, errs)
+		}
+	}
+	// A malformed escape is refused as such, not as an empty path.
+	if _, _, errs := links("-site", "https://o.example/", "-deployed-only", "%zz", "x"); !strings.Contains(errs, "percent-encoded") {
+		t.Errorf("malformed escape: %s", errs)
+	}
+	var d deployedOnly
+	if err := d.Set("gen/a.json"); err != nil {
+		t.Errorf("a plain entry refused: %v", err)
+	}
+}

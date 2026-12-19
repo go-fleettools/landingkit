@@ -932,7 +932,7 @@ site still serves a stale copy (it is never asked). A `..` segment (also
 `%2e%2e`) or a backslash (on every OS) is refused, also for a path under a
 `-deployed-only` prefix (`gen/../old.json` is never probed live). Files that
 exist only after deployment are named with
-`-deployed-only <path>` (repeatable; a trailing `/` is a prefix; `/` alone is
+`-deployed-only <path>` (repeatable; a trailing `/` is a prefix; `/`, `.`, a `.` or `..` segment or a backslash in an entry is
 refused) and are probed live. The base is compared with a trailing slash, so
 `https://o.github.io.evil.example/` is not the site. Without `-site` nothing
 changes.
