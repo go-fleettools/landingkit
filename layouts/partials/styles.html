@@ -416,6 +416,16 @@
     .mantra{flex-direction:column;gap:7px}
   }
   {{- end }}
+  {{- /* v0.39.3, phone: the commons ribbon's box is 175px square, so at
+       390px its band crosses the strip from x=285 at the first chip row, and
+       the code's two chips (about 315px together) ran under it, the second
+       clipped. Below 600px the code's chips stack like the data chips and
+       leave the ribbon its corner: one more row of 29px in the bar. */}}
+  {{- $rows := 1 }}{{ if gt (len $items) 2 }}{{ $rows = sub (len $items) 1 }}{{ end }}
+  @media(max-width:600px){
+    .mantra-row{flex-direction:column;align-items:flex-start;gap:7px}
+    .nav{padding-bottom:{{ if $arch }}{{ add 121 (mul 29 (sub $rows 1)) }}{{ else }}{{ add 63 (mul 29 (sub $rows 1)) }}{{ end }}px}
+  }
   {{- end }}
   /* hero */
   .hero{padding:74px 0 30px;background:
@@ -424,6 +434,12 @@
   .hero .wrap{display:grid;grid-template-columns:1.05fr .95fr;gap:48px;align-items:center}
   .pill{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:var(--chip-fg);
     background:var(--chip-bg);border:1px solid var(--chip-border);padding:6px 12px;border-radius:999px}
+  {{- /* v0.39.3, phone: in a flex container every run of text and every
+       element child is its own flex item (CSS Flexbox 1 §4), so a pill
+       reading "text <strong>bold</strong> text" broke into columns. Below
+       600px it is one inline box again and its words wrap as a sentence
+       (long tokens too, CSS Text 3 §5.4 overflow-wrap:anywhere). */}}
+  @media(max-width:600px){.pill{display:inline-block;max-width:100%;line-height:1.45;overflow-wrap:anywhere}}
   h1.head{font-size:54px;line-height:1.04;letter-spacing:-.035em;font-weight:850;margin:0}
   h1.head .accent{background:var(--grad-text);-webkit-background-clip:text;background-clip:text;color:transparent}
   .sub{font-size:18.5px;color:var(--slate);margin:18px 0 26px;max-width:540px}

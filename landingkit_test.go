@@ -542,3 +542,30 @@ func TestTheForkBandCarriesTheGitHubMarkAfterItsWords(t *testing.T) {
 		`.fork-ribbon .icon{vertical-align:-3px;margin-left:6px}`,
 	})
 }
+
+// ⛔ A PHONE: a pill with text and an element child must not be a flex
+// container, and the mantra's code chips must not run under the corner band.
+// Both were measured in Chromium at 390px on go-compressions.github.io with
+// v0.39.2: the pills split into columns (CSS Flexbox 1 §4: each run of text
+// and each child of a flex container is its own flex item) and the licence
+// chip sat under the Digital Commons band. A test reading the sheet as text
+// is the cheap tripwire; the capture is the measurement.
+func TestPhoneWidthPillsAndMantra(t *testing.T) {
+	b, err := os.ReadFile("layouts/partials/styles.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !strings.Contains(s, ".pill{display:inline-flex;") {
+		t.Error("the desktop pill is no longer an inline-flex row")
+	}
+	if !regexp.MustCompile(`@media\(max-width:600px\)\{\.pill\{display:inline-block;`).MatchString(s) {
+		t.Error("below 600px .pill is not an inline-block: text and <strong> split into flex columns")
+	}
+	if !strings.Contains(s, "overflow-wrap:anywhere") {
+		t.Error("a long token in a pill can overflow a phone: overflow-wrap is missing")
+	}
+	if !regexp.MustCompile(`@media\(max-width:600px\)\{\s*\.mantra-row\{flex-direction:column;`).MatchString(s) {
+		t.Error("below 600px the code's chips are still one row, under the commons band")
+	}
+}
