@@ -542,3 +542,44 @@ func TestTheForkBandCarriesTheGitHubMarkAfterItsWords(t *testing.T) {
 		`.fork-ribbon .icon{vertical-align:-3px;margin-left:6px}`,
 	})
 }
+
+// ⛔ A PHONE: a pill with text and an element child must not be a flex
+// container, and the mantra's code chips must not run under the corner band.
+// Both were measured in Chromium at 390px on go-compressions.github.io with
+// v0.39.2: the pills split into columns (CSS Flexbox 1 §4: each run of text
+// and each child of a flex container is its own flex item) and the licence
+// chip sat under the Digital Commons band. A test reading the sheet as text
+// is the cheap tripwire; the capture is the measurement.
+func TestPhoneWidthPillsAndMantra(t *testing.T) {
+	b, err := os.ReadFile("layouts/partials/styles.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !strings.Contains(s, ".pill{display:inline-flex;") {
+		t.Error("the desktop pill is no longer an inline-flex row")
+	}
+	if !regexp.MustCompile(`@media\(max-width:600px\)\{\.pill\{display:inline-block;`).MatchString(s) {
+		t.Error("below 600px .pill is not an inline-block: text and <strong> split into flex columns")
+	}
+	if !strings.Contains(s, "overflow-wrap:anywhere") {
+		t.Error("a long token in a pill can overflow a phone: overflow-wrap is missing")
+	}
+	loc := regexp.MustCompile(`@media\(max-width:600px\)\{\s*\.mantra-row\{flex-direction:column;`).FindStringIndex(s)
+	if loc == nil {
+		t.Fatal("below 600px the code's chips are still one row, under the commons band")
+	}
+	// The extra row exists for the commons band only (the fork band alone
+	// clears the chips), so a landing that refuses the band must not get it:
+	// the rule sits in a `with partial "commons-url.html"` block, opened
+	// before it and not closed in between.
+	const open = `{{- with partial "commons-url.html" . }}`
+	before := s[:loc[0]]
+	at := strings.LastIndex(before, open)
+	if at < 0 {
+		t.Fatal("the phone mantra-row rule is not inside a commons-url.html block")
+	}
+	if strings.Contains(before[at+len(open):], "{{- end }}") {
+		t.Error("the commons-url.html block closes before the phone mantra-row rule: a landing refusing the band gets it")
+	}
+}

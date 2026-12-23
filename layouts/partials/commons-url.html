@@ -20,10 +20,12 @@ whether the landing WROTE the key: unset takes the default, and an empty string
 is a landing saying no. A `default` pipeline cannot express that — it treats ""
 as absent and would hand the refusing landing the band anyway.
 
-⚠ A LANDING THAT OPTS OUT GETS THE PAGE IT HAD, byte for byte: with no url this
-partial returns nothing, commons-ribbon.html emits nothing, and styles.html
-emits no .commons-ribbon rule. `landingkit verify` compares the <style> block as
-TEXT, so that has to stay exactly true.
+⚠ A LANDING THAT OPTS OUT GETS THE PAGE THE KIT BUILDS WITH NO BAND CODE, byte
+for byte: with no url this partial returns nothing, commons-ribbon.html emits
+nothing, and styles.html emits no rule that exists for the band (every one sits
+in a `with` on this partial). `landingkit verify` compares the <style> block as
+TEXT, so that has to stay exactly true; CI checks it by building the example
+with url = "" and with this partial and the ribbon replaced by empty ones.
 
 
 ⛔⛔ AND IT READS THE GLOBAL `site`, NOT `.Site`, BECAUSE ITS CALLER MAY HAVE NO
