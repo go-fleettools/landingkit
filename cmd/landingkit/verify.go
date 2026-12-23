@@ -52,6 +52,7 @@ var (
 	absPath   = filepath.Abs
 
 	evalSymlinks = filepath.EvalSymlinks
+	parentDir    = filepath.Dir
 )
 
 // chromeCandidates are tried in order when -chrome is not given.
@@ -166,7 +167,7 @@ func resolveExisting(p string) string {
 		if real, err := evalSymlinks(dir); err == nil {
 			return filepath.Join(real, rest)
 		}
-		parent := filepath.Dir(dir)
+		parent := parentDir(dir)
 		if parent == dir {
 			return p
 		}

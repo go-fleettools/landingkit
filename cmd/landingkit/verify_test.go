@@ -413,6 +413,14 @@ func TestResolveExisting(t *testing.T) {
 	if got := resolveExisting(p); got != p {
 		t.Errorf("nothing resolvable: got %s, want %s unchanged", got, p)
 	}
+
+	// A walk whose root guard never fires ends at the pass bound, closed.
+	oldDir := parentDir
+	parentDir = func(d string) string { return d + "x" }
+	defer func() { parentDir = oldDir }()
+	if got := resolveExisting(p); got != "" {
+		t.Errorf("guard lost: got %q, want the fail-closed empty path", got)
+	}
 }
 
 func TestVerifyOutputDirectory(t *testing.T) {
