@@ -204,8 +204,10 @@
        v0.28.0 that is every landing except one that writes
        [params.commons] url = "" — commons-url.html is the single answer, so a
        sheet carrying this rule and a page carrying no band is unreachable.
-       A landing that opts out gets the stylesheet it had, byte for byte, which
-       is what `landingkit verify` compares as text. */}}
+       A landing that opts out gets the stylesheet the kit builds with no band
+       code, byte for byte, which is what `landingkit verify` compares as
+       text — so every rule that exists for the band sits in a `with` on
+       commons-url.html, this one and the phone mantra row below. */}}
   {{- with partial "commons-url.html" . }}
   {{- /* ⛔ THE BAND SAT 83px CLEAR OF THE FORK ONE, WHICH IS NOT A PAIR, IT IS
        TWO DECORATIONS. Both bands rotate about their OWN centre, so how far
@@ -420,12 +422,17 @@
        390px its band crosses the strip from x=285 at the first chip row, and
        the code's two chips (about 315px together) ran under it, the second
        clipped. Below 600px the code's chips stack like the data chips and
-       leave the ribbon its corner: one more row of 29px in the bar. */}}
+       leave the ribbon its corner: one more row of 29px in the bar.
+       ⛔ ONLY WITH THE BAND, through the same partial as the ribbon: the fork
+       band alone clears the chips, so a landing that refuses the band
+       ([params.commons] url = "") must not get the extra row. */}}
+  {{- with partial "commons-url.html" . }}
   {{- $rows := 1 }}{{ if gt (len $items) 2 }}{{ $rows = sub (len $items) 1 }}{{ end }}
   @media(max-width:600px){
     .mantra-row{flex-direction:column;align-items:flex-start;gap:7px}
     .nav{padding-bottom:{{ if $arch }}{{ add 121 (mul 29 (sub $rows 1)) }}{{ else }}{{ add 63 (mul 29 (sub $rows 1)) }}{{ end }}px}
   }
+  {{- end }}
   {{- end }}
   /* hero */
   .hero{padding:74px 0 30px;background:

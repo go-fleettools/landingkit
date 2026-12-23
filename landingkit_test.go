@@ -565,7 +565,21 @@ func TestPhoneWidthPillsAndMantra(t *testing.T) {
 	if !strings.Contains(s, "overflow-wrap:anywhere") {
 		t.Error("a long token in a pill can overflow a phone: overflow-wrap is missing")
 	}
-	if !regexp.MustCompile(`@media\(max-width:600px\)\{\s*\.mantra-row\{flex-direction:column;`).MatchString(s) {
-		t.Error("below 600px the code's chips are still one row, under the commons band")
+	loc := regexp.MustCompile(`@media\(max-width:600px\)\{\s*\.mantra-row\{flex-direction:column;`).FindStringIndex(s)
+	if loc == nil {
+		t.Fatal("below 600px the code's chips are still one row, under the commons band")
+	}
+	// The extra row exists for the commons band only (the fork band alone
+	// clears the chips), so a landing that refuses the band must not get it:
+	// the rule sits in a `with partial "commons-url.html"` block, opened
+	// before it and not closed in between.
+	const open = `{{- with partial "commons-url.html" . }}`
+	before := s[:loc[0]]
+	at := strings.LastIndex(before, open)
+	if at < 0 {
+		t.Fatal("the phone mantra-row rule is not inside a commons-url.html block")
+	}
+	if strings.Contains(before[at+len(open):], "{{- end }}") {
+		t.Error("the commons-url.html block closes before the phone mantra-row rule: a landing refusing the band gets it")
 	}
 }
