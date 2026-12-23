@@ -544,6 +544,14 @@ jobs:
             echo "full unified diff written to $RUNNER_TEMP/info-diff-full.txt (not printed: the stylesheet is one long line)"
           fi
           exit 0
+      - name: informational, keep the full diff readable
+        if: github.event_name == 'pull_request' && always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: info-diff-full
+          path: ${{ runner.temp }}/info-diff-full.txt
+          if-no-files-found: ignore
       - name: the mantra off, the page is the pre-mantra base's byte for byte
         if: github.event_name == 'pull_request'
         run: |
