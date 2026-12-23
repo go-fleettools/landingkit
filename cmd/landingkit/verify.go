@@ -50,6 +50,8 @@ var runCmd = func(name string, args ...string) ([]byte, error) {
 var (
 	mkdirTemp = os.MkdirTemp
 	absPath   = filepath.Abs
+
+	evalSymlinks = filepath.EvalSymlinks
 )
 
 // chromeCandidates are tried in order when -chrome is not given.
@@ -156,17 +158,16 @@ func (v *verifier) prepare(pixels bool) error {
 // prefix; the part that does not exist yet is appended unchanged.
 func resolveExisting(p string) string {
 	rest := ""
-	for dir := p; ; {
-		if real, err := filepath.EvalSymlinks(dir); err == nil {
+	dir := p
+	// Every pass drops one path element, so len(p)+1 passes reach the root.
+	for range len(p) + 1 {
+		if real, err := evalSymlinks(dir); err == nil {
 			return filepath.Join(real, rest)
 		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return p
-		}
 		rest = filepath.Join(filepath.Base(dir), rest)
-		dir = parent
+		dir = filepath.Dir(dir)
 	}
+	return p
 }
 
 // workTree is the nearest directory at or above dir holding a .git, or "".

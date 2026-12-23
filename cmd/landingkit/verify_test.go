@@ -389,6 +389,32 @@ func TestVerifyUsage(t *testing.T) {
 	}
 }
 
+func TestResolveExisting(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	want, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveExisting(filepath.Join(link, "a", "b")); got != filepath.Join(want, "a", "b") {
+		t.Errorf("missing tail through a link: %s", got)
+	}
+	if got := resolveExisting(link); got != want {
+		t.Errorf("existing link: %s", got)
+	}
+
+	old := evalSymlinks
+	evalSymlinks = func(string) (string, error) { return "", errors.New("unreadable") }
+	defer func() { evalSymlinks = old }()
+	p := filepath.Join(real, "x", "y")
+	if got := resolveExisting(p); got != p {
+		t.Errorf("nothing resolvable: got %s, want %s unchanged", got, p)
+	}
+}
+
 func TestVerifyOutputDirectory(t *testing.T) {
 	site, ref := sites(t)
 
