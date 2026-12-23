@@ -573,13 +573,138 @@ func TestPhoneWidthPillsAndMantra(t *testing.T) {
 	// clears the chips), so a landing that refuses the band must not get it:
 	// the rule sits in a `with partial "commons-url.html"` block, opened
 	// before it and not closed in between.
-	const open = `{{- with partial "commons-url.html" . }}`
-	before := s[:loc[0]]
-	at := strings.LastIndex(before, open)
-	if at < 0 {
-		t.Fatal("the phone mantra-row rule is not inside a commons-url.html block")
+	// Spelling-independent (text/template, "Text and spaces": a trim marker
+	// is `-` plus white space inside the delimiters, optional on either
+	// side): read the actions, track block depth from the last `with`.
+	if !insideCommonsWith(s[:loc[0]]) {
+		t.Error("the phone mantra-row rule is not inside a commons-url.html block: a landing refusing the band gets it")
 	}
-	if strings.Contains(before[at+len(open):], "{{- end }}") {
-		t.Error("the commons-url.html block closes before the phone mantra-row rule: a landing refusing the band gets it")
+}
+
+var (
+	tplWith = regexp.MustCompile(`^with\s+partial\s+"commons-url\.html"\s+\.$`)
+	tplOpen = regexp.MustCompile(`^(if|with|range|block|define)\b`)
+	tplElse = regexp.MustCompile(`^else\b`)
+)
+
+// tplActions returns the body of each action of src, trim markers removed,
+// comments dropped. A `}}` inside a quoted string, raw string or comment does
+// not end the action.
+func tplActions(src string) []string {
+	var out []string
+	for {
+		i := strings.Index(src, "{{")
+		if i < 0 {
+			return out
+		}
+		src = src[i+2:]
+		j := 0
+		for j < len(src) && !strings.HasPrefix(src[j:], "}}") {
+			switch {
+			case src[j] == '"':
+				for j++; j < len(src) && src[j] != '"'; j++ {
+					if src[j] == '\\' {
+						j++
+					}
+				}
+			case src[j] == '`':
+				for j++; j < len(src) && src[j] != '`'; j++ {
+				}
+			case strings.HasPrefix(src[j:], "/*"):
+				if k := strings.Index(src[j+2:], "*/"); k >= 0 {
+					j += k + 3
+				} else {
+					j = len(src)
+				}
+			}
+			j++
+		}
+		if j > len(src) {
+			j = len(src)
+		}
+		body := src[:j]
+		if j < len(src) {
+			src = src[j+2:]
+		} else {
+			src = ""
+		}
+		if strings.HasPrefix(body, "-") && len(body) > 1 && strings.ContainsRune(" \t\r\n", rune(body[1])) {
+			body = body[1:]
+		}
+		if n := len(body); n > 1 && body[n-1] == '-' && strings.ContainsRune(" \t\r\n", rune(body[n-2])) {
+			body = body[:n-1]
+		}
+		body = strings.TrimSpace(body)
+		if strings.HasPrefix(body, "/*") {
+			continue
+		}
+		out = append(out, body)
+	}
+}
+
+// insideCommonsWith reports whether, at the end of src, the THEN branch of a
+// `with partial "commons-url.html" .` action is still open: the last such
+// action is followed by no unmatched `end`, and no `else`, `else if` or
+// `else with` at its own depth (the else branch is the refused band), whatever
+// the trim markers.
+func insideCommonsWith(src string) bool {
+	acts := tplActions(src)
+	last := -1
+	for i, body := range acts {
+		if tplWith.MatchString(body) {
+			last = i
+		}
+	}
+	if last < 0 {
+		return false
+	}
+	depth := 1
+	for _, body := range acts[last+1:] {
+		switch {
+		case tplOpen.MatchString(body):
+			depth++
+		case tplElse.MatchString(body):
+			if depth == 1 {
+				return false
+			}
+		case body == "end":
+			depth--
+			if depth == 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func TestInsideCommonsWith(t *testing.T) {
+	const w = `with partial "commons-url.html" .`
+	for name, tc := range map[string]struct {
+		src  string
+		want bool
+	}{
+		"dashed":          {"{{- " + w + " }}x", true},
+		"undashed":        {"{{ " + w + " }}x", true},
+		"right trim":      {"{{ " + w + " -}}x", true},
+		"closed dashed":   {"{{- " + w + " }}x{{- end }}y", false},
+		"closed undashed": {"{{ " + w + " }}x{{ end }}y", false},
+		"closed tight":    {"{{- " + w + " -}}x{{- end -}}y", false},
+		"nested closed":   {"{{ " + w + " }}{{ if gt 1 0 }}a{{ end }}b", true},
+		"nested then end": {"{{ " + w + " }}{{ if gt 1 0 }}a{{ end }}{{ end }}", false},
+		"absent":          {"{{ if x }}y", false},
+		"else":            {"{{ " + w + " }}a{{ else }}RULE", false},
+		"else dashed":     {"{{- " + w + " }}a{{- else -}}RULE", false},
+		"else with":       {"{{ " + w + " }}a{{ else with .X }}RULE", false},
+		"else if":         {"{{ " + w + " }}a{{- else if .X }}RULE", false},
+		"nested else":     {"{{ " + w + " }}{{ if .X }}a{{ else }}b{{ end }}RULE", true},
+		"comment":         {"{{ " + w + " }}{{/* {{ end }} */}}x", true},
+		"comment trimmed": {"{{ " + w + " }}{{- /* end */ -}}x", true},
+		"string with }}":  {"{{ " + w + " }}{{ printf \"}}{{ end }}\" }}x", true},
+		"raw string":      {"{{ " + w + " }}{{ printf `}} end` }}x", true},
+		"minus number":    {"{{-3}}" + "{{ " + w + " }}", true},
+	} {
+		if got := insideCommonsWith(tc.src); got != tc.want {
+			t.Errorf("%s: got %v want %v", name, got, tc.want)
+		}
 	}
 }
