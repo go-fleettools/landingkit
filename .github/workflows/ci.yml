@@ -57,10 +57,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The command builds paths and file:// URLs and walks up to the root
-        # looking for a .git; macOS is where kit.py was run and where /var is
-        # a symlink to /private/var.
-        os: [ubuntu-latest, macos-latest]
+        # macOS was dropped (2026-12-23): this is pure Go and Hugo templates,
+        # and the macOS job was never given a runner three times in a row on
+        # #61. The command builds paths and file:// URLs and walks up to the
+        # root looking for a .git; the /var -> /private/var symlink case that
+        # macOS covered is not exercised by CI any more.
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
