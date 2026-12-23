@@ -607,6 +607,15 @@ func tplActions(src string) []string {
 						j++
 					}
 				}
+			case src[j] == '\'':
+				// A rune literal, as text/template's lexChar: a backslash
+				// escapes the next byte, so '\'' and '\\' end where they
+				// should, and a quote inside it opens nothing.
+				for j++; j < len(src) && src[j] != '\''; j++ {
+					if src[j] == '\\' {
+						j++
+					}
+				}
 			case src[j] == '`':
 				for j++; j < len(src) && src[j] != '`'; j++ {
 				}
@@ -683,25 +692,30 @@ func TestInsideCommonsWith(t *testing.T) {
 		src  string
 		want bool
 	}{
-		"dashed":          {"{{- " + w + " }}x", true},
-		"undashed":        {"{{ " + w + " }}x", true},
-		"right trim":      {"{{ " + w + " -}}x", true},
-		"closed dashed":   {"{{- " + w + " }}x{{- end }}y", false},
-		"closed undashed": {"{{ " + w + " }}x{{ end }}y", false},
-		"closed tight":    {"{{- " + w + " -}}x{{- end -}}y", false},
-		"nested closed":   {"{{ " + w + " }}{{ if gt 1 0 }}a{{ end }}b", true},
-		"nested then end": {"{{ " + w + " }}{{ if gt 1 0 }}a{{ end }}{{ end }}", false},
-		"absent":          {"{{ if x }}y", false},
-		"else":            {"{{ " + w + " }}a{{ else }}RULE", false},
-		"else dashed":     {"{{- " + w + " }}a{{- else -}}RULE", false},
-		"else with":       {"{{ " + w + " }}a{{ else with .X }}RULE", false},
-		"else if":         {"{{ " + w + " }}a{{- else if .X }}RULE", false},
-		"nested else":     {"{{ " + w + " }}{{ if .X }}a{{ else }}b{{ end }}RULE", true},
-		"comment":         {"{{ " + w + " }}{{/* {{ end }} */}}x", true},
-		"comment trimmed": {"{{ " + w + " }}{{- /* end */ -}}x", true},
-		"string with }}":  {"{{ " + w + " }}{{ printf \"}}{{ end }}\" }}x", true},
-		"raw string":      {"{{ " + w + " }}{{ printf `}} end` }}x", true},
-		"minus number":    {"{{-3}}" + "{{ " + w + " }}", true},
+		"dashed":           {"{{- " + w + " }}x", true},
+		"undashed":         {"{{ " + w + " }}x", true},
+		"right trim":       {"{{ " + w + " -}}x", true},
+		"closed dashed":    {"{{- " + w + " }}x{{- end }}y", false},
+		"closed undashed":  {"{{ " + w + " }}x{{ end }}y", false},
+		"closed tight":     {"{{- " + w + " -}}x{{- end -}}y", false},
+		"nested closed":    {"{{ " + w + " }}{{ if gt 1 0 }}a{{ end }}b", true},
+		"nested then end":  {"{{ " + w + " }}{{ if gt 1 0 }}a{{ end }}{{ end }}", false},
+		"absent":           {"{{ if x }}y", false},
+		"else":             {"{{ " + w + " }}a{{ else }}RULE", false},
+		"else dashed":      {"{{- " + w + " }}a{{- else -}}RULE", false},
+		"else with":        {"{{ " + w + " }}a{{ else with .X }}RULE", false},
+		"else if":          {"{{ " + w + " }}a{{- else if .X }}RULE", false},
+		"nested else":      {"{{ " + w + " }}{{ if .X }}a{{ else }}b{{ end }}RULE", true},
+		"comment":          {"{{ " + w + " }}{{/* {{ end }} */}}x", true},
+		"comment trimmed":  {"{{ " + w + " }}{{- /* end */ -}}x", true},
+		"string with }}":   {"{{ " + w + " }}{{ printf \"}}{{ end }}\" }}x", true},
+		"raw string":       {"{{ " + w + " }}{{ printf `}} end` }}x", true},
+		"char dquote":      {"{{ " + w + " }}{{ if eq .C '\"' }}x{{ end }}{{ end }}", false},
+		"char dquote else": {"{{ " + w + " }}{{ if eq .C '\"' }}x{{ end }}{{ else }}RULE", false},
+		"char squote":      {"{{ " + w + " }}{{ if eq .C '\\'' }}x{{ end }}y", true},
+		"char backslash":   {"{{ " + w + " }}{{ if eq .C '\\\\' }}x{{ end }}{{ else }}RULE", false},
+		"char squote else": {"{{ " + w + " }}{{ if eq .C '\\'' }}x{{ end }}{{ else }}RULE", false},
+		"minus number":     {"{{-3}}" + "{{ " + w + " }}", true},
 	} {
 		if got := insideCommonsWith(tc.src); got != tc.want {
 			t.Errorf("%s: got %v want %v", name, got, tc.want)

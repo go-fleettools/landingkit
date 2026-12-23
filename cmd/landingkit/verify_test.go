@@ -407,6 +407,35 @@ func TestVerifyOutputDirectory(t *testing.T) {
 		}
 	})
 
+	// The macOS lane covered a working or temp directory reached through a
+	// symlink (/var -> /private/var); this is the same shape on Linux.
+	t.Run("refused through a symlinked working directory", func(t *testing.T) {
+		tree := t.TempDir()
+		if err := os.Mkdir(filepath.Join(tree, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		sub := filepath.Join(tree, "sub")
+		if err := os.Mkdir(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(sub, link); err != nil {
+			t.Skip("symlinks unavailable:", err)
+		}
+		t.Chdir(link)
+		f := newFake(site, ref)
+		code, _, errs := verify(t, f, "-out", "renders", site, ref)
+		if code != 1 || !strings.Contains(errs, "is inside the git work tree") {
+			t.Fatalf("exit %d: %s", code, errs)
+		}
+		if _, err := os.Stat(filepath.Join(sub, "renders")); err == nil {
+			t.Fatal("renders created inside the work tree")
+		}
+		if len(f.calls) != 0 {
+			t.Fatal("built before refusing")
+		}
+	})
+
 	t.Run("cannot be created", func(t *testing.T) {
 		file := filepath.Join(t.TempDir(), "file")
 		if err := os.WriteFile(file, nil, 0o644); err != nil {

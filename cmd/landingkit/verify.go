@@ -143,7 +143,30 @@ func (v *verifier) prepare(pixels bool) error {
 	if tree := workTree(abs); tree != "" {
 		return fmt.Errorf("%s is inside the git work tree %s: renders go outside every repository", abs, tree)
 	}
+	// A lexical walk does not see through a symlink: a directory reached by
+	// a link outside a work tree can be physically inside one (and a
+	// relative -out under a symlinked working directory is exactly that).
+	if tree := workTree(resolveExisting(abs)); tree != "" {
+		return fmt.Errorf("%s is inside the git work tree %s (through a symlink): renders go outside every repository", abs, tree)
+	}
 	return os.MkdirAll(abs, 0o755)
+}
+
+// resolveExisting is p with symlinks resolved in its longest existing
+// prefix; the part that does not exist yet is appended unchanged.
+func resolveExisting(p string) string {
+	rest := ""
+	for dir := p; ; {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(real, rest)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
+	}
 }
 
 // workTree is the nearest directory at or above dir holding a .git, or "".
