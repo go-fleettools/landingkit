@@ -158,7 +158,11 @@ func (v *verifier) prepare(pixels bool) error {
 // prefix; the part that does not exist yet is appended unchanged.
 func resolveExisting(p string) string {
 	rest := ""
-	for dir := p; ; {
+	dir := p
+	// The root guard ends the walk; the pass bound only keeps a lost guard
+	// from looping, and fails closed ("" makes workTree look at the working
+	// directory) instead of answering like the guard would.
+	for range len(p) + 1 {
 		if real, err := evalSymlinks(dir); err == nil {
 			return filepath.Join(real, rest)
 		}
@@ -169,6 +173,7 @@ func resolveExisting(p string) string {
 		rest = filepath.Join(filepath.Base(dir), rest)
 		dir = parent
 	}
+	return ""
 }
 
 // workTree is the nearest directory at or above dir holding a .git, or "".
