@@ -573,13 +573,70 @@ func TestPhoneWidthPillsAndMantra(t *testing.T) {
 	// clears the chips), so a landing that refuses the band must not get it:
 	// the rule sits in a `with partial "commons-url.html"` block, opened
 	// before it and not closed in between.
-	const open = `{{- with partial "commons-url.html" . }}`
-	before := s[:loc[0]]
-	at := strings.LastIndex(before, open)
-	if at < 0 {
-		t.Fatal("the phone mantra-row rule is not inside a commons-url.html block")
+	// Spelling-independent (text/template, "Text and spaces": a trim marker
+	// is `-` plus white space inside the delimiters, optional on either
+	// side): read the actions, track block depth from the last `with`.
+	if !insideCommonsWith(s[:loc[0]]) {
+		t.Error("the phone mantra-row rule is not inside a commons-url.html block: a landing refusing the band gets it")
 	}
-	if strings.Contains(before[at+len(open):], "{{- end }}") {
-		t.Error("the commons-url.html block closes before the phone mantra-row rule: a landing refusing the band gets it")
+}
+
+var (
+	tplAction = regexp.MustCompile(`(?s)\{\{(?:-\s)?(.*?)(?:\s-)?\}\}`)
+	tplWith   = regexp.MustCompile(`^with\s+partial\s+"commons-url\.html"\s+\.$`)
+	tplOpen   = regexp.MustCompile(`^(if|with|range|block|define)\b`)
+)
+
+// insideCommonsWith reports whether, at the end of src, a
+// `with partial "commons-url.html" .` action is still open: the last such
+// action is followed by no unmatched `end`, whatever its trim markers.
+func insideCommonsWith(src string) bool {
+	acts := tplAction.FindAllStringSubmatch(src, -1)
+	last := -1
+	for i, a := range acts {
+		body := strings.TrimSpace(a[1])
+		if tplWith.MatchString(body) {
+			last = i
+		}
+	}
+	if last < 0 {
+		return false
+	}
+	depth := 1
+	for _, a := range acts[last+1:] {
+		body := strings.TrimSpace(a[1])
+		switch {
+		case tplOpen.MatchString(body):
+			depth++
+		case body == "end":
+			depth--
+			if depth == 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func TestInsideCommonsWith(t *testing.T) {
+	const w = `with partial "commons-url.html" .`
+	for name, tc := range map[string]struct {
+		src  string
+		want bool
+	}{
+		"dashed":          {"{{- " + w + " }}x", true},
+		"undashed":        {"{{ " + w + " }}x", true},
+		"right trim":      {"{{ " + w + " -}}x", true},
+		"closed dashed":   {"{{- " + w + " }}x{{- end }}y", false},
+		"closed undashed": {"{{ " + w + " }}x{{ end }}y", false},
+		"closed tight":    {"{{- " + w + " -}}x{{- end -}}y", false},
+		"nested closed":   {"{{ " + w + " }}{{ if gt 1 0 }}a{{ end }}b", true},
+		"nested then end": {"{{ " + w + " }}{{ if gt 1 0 }}a{{ end }}{{ end }}", false},
+		"absent":          {"{{ if x }}y", false},
+		"minus number":    {"{{-3}}" + "{{ " + w + " }}", true},
+	} {
+		if got := insideCommonsWith(tc.src); got != tc.want {
+			t.Errorf("%s: got %v want %v", name, got, tc.want)
+		}
 	}
 }

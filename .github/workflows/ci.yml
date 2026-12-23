@@ -503,6 +503,47 @@ jobs:
           rm example/layouts/partials/commons-url.html example/layouts/partials/commons-ribbon.html
           diff -r "$RUNNER_TEMP/band-absent" "$RUNNER_TEMP/band-refused"
           echo "with the band refused, every page is the one the kit builds with no band code, byte for byte"
+      # The same two builds for example-i18n, which has its own layouts
+      # (index.html, page.html) and five languages: a template there reading
+      # params.commons on its own would leave the band in a refusing landing.
+      - name: the band refused, every i18n page is the kit-without-band's byte for byte
+        if: github.event_name == 'pull_request'
+        run: |
+          printf '[params.commons]\n  url = ""\n' > "$RUNNER_TEMP/i18n-head-off.toml"
+          (cd example-i18n && hugo --config "hugo.toml,$RUNNER_TEMP/i18n-head-off.toml" --destination "$RUNNER_TEMP/i18n-band-refused")
+          test ! -e example-i18n/layouts/partials/commons-url.html
+          test ! -e example-i18n/layouts/partials/commons-ribbon.html
+          mkdir -p example-i18n/layouts/partials
+          : > example-i18n/layouts/partials/commons-url.html
+          : > example-i18n/layouts/partials/commons-ribbon.html
+          (cd example-i18n && hugo --destination "$RUNNER_TEMP/i18n-band-absent")
+          rm example-i18n/layouts/partials/commons-url.html example-i18n/layouts/partials/commons-ribbon.html
+          rmdir example-i18n/layouts/partials
+          if grep -rqF -- 'commons-ribbon' "$RUNNER_TEMP/i18n-band-refused"; then
+            echo "::error::a refused band left commons-ribbon in an i18n page"; exit 1
+          fi
+          diff -r "$RUNNER_TEMP/i18n-band-absent" "$RUNNER_TEMP/i18n-band-refused"
+          echo "with the band refused, every i18n page is the one the kit builds with no band code, byte for byte"
+      # INFORMATIONAL: what this pull request changes in the example's pages
+      # against the base branch. It never fails (every stylesheet release
+      # changes every page on purpose; the refusal steps above are the gate)
+      # but the summary stays in the job log, so an unintended change from one
+      # release to the next is visible to the reviewer.
+      - name: informational, the example's pages against the base branch
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          (cd base/example && hugo --destination "$RUNNER_TEMP/info-base-example")
+          (cd example && hugo --destination "$RUNNER_TEMP/info-head-example")
+          if diff -rq "$RUNNER_TEMP/info-base-example" "$RUNNER_TEMP/info-head-example" > "$RUNNER_TEMP/info-diff.txt"; then
+            echo "no page of example/ differs from the base branch's"
+          else
+            echo "pages of example/ that differ from the base branch (informational):"
+            cat "$RUNNER_TEMP/info-diff.txt"
+            diff -ru "$RUNNER_TEMP/info-base-example" "$RUNNER_TEMP/info-head-example" > "$RUNNER_TEMP/info-diff-full.txt" || true
+            echo "full unified diff written to $RUNNER_TEMP/info-diff-full.txt (not printed: the stylesheet is one long line)"
+          fi
+          exit 0
       - name: the mantra off, the page is the pre-mantra base's byte for byte
         if: github.event_name == 'pull_request'
         run: |
