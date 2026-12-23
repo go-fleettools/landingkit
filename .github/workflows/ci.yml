@@ -467,45 +467,42 @@ jobs:
       # unconditionally would fail every one of them against the reference
       # until it rebuilt. Only meaningful while the base lacks the partials;
       # said, not hidden, after.
-      # ⛔ A LANDING THAT REFUSES THE BAND GETS THE PAGE IT HAD, BYTE FOR BYTE.
+      # ⛔ A LANDING THAT REFUSES THE BAND GETS THE PAGE IT WOULD HAVE IF THE KIT
+      # HAD NO BAND CODE AT ALL, BYTE FOR BYTE.
       #
-      # ⚠ THIS STEP USED TO BUILD THE EXAMPLE WITH NO CONFIG AT ALL, which was
-      # the right comparison while the band was opt-in and is the WRONG one now:
-      # since v0.28.0 "no config" means "with the band", so a plain build and the
-      # base's differ ON PURPOSE. What still has to hold is the opt-out, so that
-      # is what is compared — url = "" against the base, which in a release that
-      # does not touch the band is the base built plainly.
-      - name: the band refused, every page is the base's byte for byte
+      # ⚠ THIS STEP USED TO COMPARE THE HEAD AGAINST THE BASE BRANCH, and that
+      # comparison answers a different question: "did this pull request change
+      # any page?". Every release that touches the stylesheet changes every page
+      # on purpose (v0.38.0 the fork band, v0.39.3 the phone rules), so it went
+      # red on each of them and was answered with an `exit 0` that skipped the
+      # whole check. The promise the step exists for is narrower and does not
+      # depend on the base: refusing the band must leave NO trace of it. So the
+      # head is compared with ITSELF, built twice from the same checkout:
+      #   refused  [params.commons] url = "" — the opt-out a landing writes;
+      #   no band  the two band partials replaced by empty ones in the example's
+      #            own layouts/ (a site's layouts override the module's):
+      #            commons-url.html answers "" whatever the config says, and
+      #            commons-ribbon.html emits nothing.
+      # commons-url.html is the single answer to "is the band on?" (styles.html
+      # emits the .commons-ribbon rules inside `with partial "commons-url.html"`),
+      # so the two builds are equal exactly when (a) url = "" makes that partial
+      # return the empty string, (b) the ribbon emits nothing then, and (c) no
+      # other template reads params.commons on its own. Any of the three broken
+      # leaves a byte of the band in the refused build and the diff fails.
+      # It holds on every pull request, so it never skips.
+      - name: the band refused, every page is the kit-without-band's byte for byte
         if: github.event_name == 'pull_request'
         run: |
-          # ⚠ THE FORK BAND IS NOT THE BAND THIS STEP PROTECTS, and v0.38.0 changed
-          # it on purpose for every landing (the GitHub mark after its words, the
-          # band 12px further out): the stylesheet's .fork-ribbon rule differs
-          # from the base's in every page. Said, not hidden, like the steps below:
-          # only meaningful while the base's fork band already carries the mark.
-          if ! grep -q 'icons/github.html' base/layouts/partials/fork-ribbon.html; then
-            echo "the base's fork band has no GitHub mark: this pull request changes it on purpose, nothing to compare"
-            exit 0
-          fi
-          if [ ! -f base/layouts/partials/commons-url.html ]; then
-            echo "the base predates the opt-out: its plain build is the comparison"
-            (cd base/example && hugo --destination "$RUNNER_TEMP/base-commons")
-          else
-            printf '[params.commons]\n  url = ""\n' > "$RUNNER_TEMP/base-off.toml"
-            (cd base/example && hugo --config "hugo.toml,$RUNNER_TEMP/base-off.toml" --destination "$RUNNER_TEMP/base-commons")
-          fi
           printf '[params.commons]\n  url = ""\n' > "$RUNNER_TEMP/head-off.toml"
-          (cd example && hugo --config "hugo.toml,$RUNNER_TEMP/head-off.toml" --destination "$RUNNER_TEMP/head-commons")
-          # ⚠ forkonly/ is EXCLUDED, and only it: the promise is that a landing
-          # which refuses the band gets the pages it already had unchanged, not
-          # that this repository may never add an example page. It exists to be
-          # the fleet's layout shape in CI (see the step above), so the base
-          # branch has no such page and `diff -r` would report it for ever.
-          # Anything else appearing here is a real difference.
-          # kitversion/ is excluded for the same reason: the page that adopts
-          # kit-version.html cannot exist in a base that predates the partial.
-          diff -r --exclude=forkonly --exclude=kitversion "$RUNNER_TEMP/base-commons" "$RUNNER_TEMP/head-commons"
-          echo "with the band refused, every page example/ already had is the base's, byte for byte"
+          (cd example && hugo --config "hugo.toml,$RUNNER_TEMP/head-off.toml" --destination "$RUNNER_TEMP/band-refused")
+          test ! -e example/layouts/partials/commons-url.html
+          test ! -e example/layouts/partials/commons-ribbon.html
+          : > example/layouts/partials/commons-url.html
+          : > example/layouts/partials/commons-ribbon.html
+          (cd example && hugo --destination "$RUNNER_TEMP/band-absent")
+          rm example/layouts/partials/commons-url.html example/layouts/partials/commons-ribbon.html
+          diff -r "$RUNNER_TEMP/band-absent" "$RUNNER_TEMP/band-refused"
+          echo "with the band refused, every page is the one the kit builds with no band code, byte for byte"
       - name: the mantra off, the page is the pre-mantra base's byte for byte
         if: github.event_name == 'pull_request'
         run: |
