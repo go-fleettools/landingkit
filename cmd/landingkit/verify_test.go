@@ -399,27 +399,125 @@ func TestResolveExisting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := resolveExisting(filepath.Join(link, "a", "b")); got != filepath.Join(want, "a", "b") {
-		t.Errorf("missing tail through a link: %s", got)
+	if got, err := resolveExisting(filepath.Join(link, "a", "b")); err != nil || got != filepath.Join(want, "a", "b") {
+		t.Errorf("missing tail through a link: %s, %v", got, err)
 	}
-	if got := resolveExisting(link); got != want {
-		t.Errorf("existing link: %s", got)
+	if got, err := resolveExisting(link); err != nil || got != want {
+		t.Errorf("existing link: %s, %v", got, err)
 	}
+}
 
-	old := evalSymlinks
-	evalSymlinks = func(string) (string, error) { return "", errors.New("unreadable") }
-	defer func() { evalSymlinks = old }()
-	p := filepath.Join(real, "x", "y")
-	if got := resolveExisting(p); got != p {
-		t.Errorf("nothing resolvable: got %s, want %s unchanged", got, p)
-	}
+// A check that cannot be made refuses: both failure paths of resolveExisting
+// must stop verify. Neither -out nor the working directory is in a work tree,
+// so an answer of "" (read against the working directory) or of the path
+// unchanged would have been taken for "outside" and the build would have run.
+func TestVerifyRefusesWhenTheCheckCannotBeMade(t *testing.T) {
+	site, ref := sites(t)
+	t.Chdir(t.TempDir())
+	renders := filepath.Join(t.TempDir(), "renders")
 
-	// A walk whose root guard never fires ends at the pass bound, closed.
-	oldDir := parentDir
-	parentDir = func(d string) string { return d + "x" }
-	defer func() { parentDir = oldDir }()
-	if got := resolveExisting(p); got != "" {
-		t.Errorf("guard lost: got %q, want the fail-closed empty path", got)
+	t.Run("nothing resolves", func(t *testing.T) {
+		old := evalSymlinks
+		evalSymlinks = func(string) (string, error) { return "", errors.New("unreadable") }
+		defer func() { evalSymlinks = old }()
+		f := newFake(site, ref)
+		code, _, errs := verify(t, f, "-out", renders, site, ref)
+		if code != 1 || !strings.Contains(errs, "cannot tell whether") || !strings.Contains(errs, "unreadable") {
+			t.Fatalf("exit %d: %s", code, errs)
+		}
+		if len(f.calls) != 0 {
+			t.Fatal("built before refusing")
+		}
+	})
+
+	t.Run("the walk never reaches the root", func(t *testing.T) {
+		oldEval, oldDir := evalSymlinks, parentDir
+		evalSymlinks = func(string) (string, error) { return "", errors.New("unreadable") }
+		parentDir = func(d string) string { return d + "x" }
+		defer func() { evalSymlinks, parentDir = oldEval, oldDir }()
+		f := newFake(site, ref)
+		code, _, errs := verify(t, f, "-out", renders, site, ref)
+		if code != 1 || !strings.Contains(errs, "did not reach the root") {
+			t.Fatalf("exit %d: %s", code, errs)
+		}
+		if len(f.calls) != 0 {
+			t.Fatal("built before refusing")
+		}
+	})
+}
+
+// A reused -out whose site entry is a link into a work tree must not be
+// written through (security review of #63, F2).
+func TestVerifyDoesNotWriteThroughALinkedChild(t *testing.T) {
+	for _, child := range []string{"site", "ref", "site-light.png"} {
+		t.Run(child, func(t *testing.T) {
+			site, ref := sites(t)
+			tree := t.TempDir()
+			if err := os.Mkdir(filepath.Join(tree, ".git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			victim := filepath.Join(tree, "victim")
+			if err := os.Mkdir(victim, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(t.TempDir(), "out")
+			if err := os.Mkdir(out, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(victim, filepath.Join(out, child)); err != nil {
+				t.Skip("symlinks unavailable:", err)
+			}
+			code, _, errs := verify(t, newFake(site, ref), "-out", out, site, ref)
+			if code != 0 {
+				t.Fatalf("exit %d: %s", code, errs)
+			}
+			left, err := os.ReadDir(victim)
+			if err != nil || len(left) != 0 {
+				t.Fatalf("the work tree was written through %s: %v, %v", child, left, err)
+			}
+			if fi, err := os.Lstat(filepath.Join(out, "site")); err != nil || !fi.IsDir() {
+				t.Fatalf("site is not a fresh directory: %v", err)
+			}
+		})
+	}
+}
+
+// An entry of -out that cannot be made anew stops verify before any build:
+// going on would write through whatever is left there.
+func TestVerifyRefusesWhenAnEntryCannotBeMadeAnew(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		remove func(string) error
+		mk     func(string, os.FileMode) error
+	}{
+		{"a screenshot", func(p string) error {
+			if strings.HasSuffix(p, ".png") {
+				return errors.New("busy")
+			}
+			return os.RemoveAll(p)
+		}, os.Mkdir},
+		{"a directory", func(p string) error {
+			if !strings.HasSuffix(p, ".png") {
+				return errors.New("busy")
+			}
+			return os.RemoveAll(p)
+		}, os.Mkdir},
+		{"the new directory", os.RemoveAll, func(string, os.FileMode) error { return errors.New("busy") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			site, ref := sites(t)
+			oldRemove, oldMk := removeAll, mkdir
+			removeAll, mkdir = c.remove, c.mk
+			defer func() { removeAll, mkdir = oldRemove, oldMk }()
+			f := newFake(site, ref)
+			code, _, errs := verify(t, f, "-out", filepath.Join(t.TempDir(), "out"), site, ref)
+			if code != 1 || !strings.Contains(errs, "busy") {
+				t.Fatalf("exit %d: %s", code, errs)
+			}
+			if len(f.calls) != 0 {
+				t.Fatal("built before refusing")
+			}
+		})
 	}
 }
 

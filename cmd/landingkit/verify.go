@@ -53,6 +53,9 @@ var (
 
 	evalSymlinks = filepath.EvalSymlinks
 	parentDir    = filepath.Dir
+
+	removeAll = os.RemoveAll
+	mkdir     = os.Mkdir
 )
 
 // chromeCandidates are tried in order when -chrome is not given.
@@ -149,32 +152,65 @@ func (v *verifier) prepare(pixels bool) error {
 	// A lexical walk does not see through a symlink: a directory reached by
 	// a link outside a work tree can be physically inside one (and a
 	// relative -out under a symlinked working directory is exactly that).
-	if tree := workTree(resolveExisting(abs)); tree != "" {
+	real, err := resolveExisting(abs)
+	if err != nil {
+		return fmt.Errorf("%s: cannot tell whether it is inside a git work tree: %v", abs, err)
+	}
+	if tree := workTree(real); tree != "" {
 		return fmt.Errorf("%s is inside the git work tree %s (through a symlink): renders go outside every repository", abs, tree)
 	}
-	return os.MkdirAll(abs, 0o755)
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return err
+	}
+	return v.fresh()
+}
+
+// fresh makes the entries verify writes through -out anew. An existing -out
+// may hold a site, ref or screenshot entry that is a symlink into a work tree
+// (a reused directory needs no adversary for that), and hugo or Chrome would
+// write through it; RemoveAll takes the link itself away, never its target,
+// and Mkdir refuses an entry that reappears, so every build and render lands
+// in a directory this run created, below the directory checked above.
+func (v *verifier) fresh() error {
+	for _, name := range []string{"site", "ref"} {
+		for _, theme := range []string{"light", "dark"} {
+			if err := removeAll(filepath.Join(v.out, name+"-"+theme+".png")); err != nil {
+				return err
+			}
+		}
+		dir := filepath.Join(v.out, name)
+		if err := removeAll(dir); err != nil {
+			return err
+		}
+		if err := mkdir(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // resolveExisting is p with symlinks resolved in its longest existing
-// prefix; the part that does not exist yet is appended unchanged.
-func resolveExisting(p string) string {
+// prefix; the part that does not exist yet is appended unchanged. It answers
+// an error, never a path, when it cannot resolve: an empty or unchanged path
+// would be taken by workTree for "no work tree" and let the caller go on.
+func resolveExisting(p string) (string, error) {
 	rest := ""
 	dir := p
 	// The root guard ends the walk; the pass bound only keeps a lost guard
-	// from looping, and fails closed ("" makes workTree look at the working
-	// directory) instead of answering like the guard would.
+	// from looping.
 	for range len(p) + 1 {
-		if real, err := evalSymlinks(dir); err == nil {
-			return filepath.Join(real, rest)
+		real, err := evalSymlinks(dir)
+		if err == nil {
+			return filepath.Join(real, rest), nil
 		}
 		parent := parentDir(dir)
 		if parent == dir {
-			return p
+			return "", fmt.Errorf("no prefix of the path can be resolved: %v", err)
 		}
 		rest = filepath.Join(filepath.Base(dir), rest)
 		dir = parent
 	}
-	return ""
+	return "", errors.New("the path walk did not reach the root")
 }
 
 // workTree is the nearest directory at or above dir holding a .git, or "".
