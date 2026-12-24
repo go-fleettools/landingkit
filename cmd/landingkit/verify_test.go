@@ -467,7 +467,7 @@ func TestVerifyDoesNotWriteThroughALinkedChild(t *testing.T) {
 			if err := os.Symlink(victim, filepath.Join(out, child)); err != nil {
 				t.Skip("symlinks unavailable:", err)
 			}
-			code, _, errs := verify(t, newFake(site, ref), "-out", out, site, ref)
+			code, stdout, errs := verify(t, newFake(site, ref), "-out", out, site, ref)
 			if code != 0 {
 				t.Fatalf("exit %d: %s", code, errs)
 			}
@@ -475,49 +475,85 @@ func TestVerifyDoesNotWriteThroughALinkedChild(t *testing.T) {
 			if err != nil || len(left) != 0 {
 				t.Fatalf("the work tree was written through %s: %v, %v", child, left, err)
 			}
-			if fi, err := os.Lstat(filepath.Join(out, "site")); err != nil || !fi.IsDir() {
-				t.Fatalf("site is not a fresh directory: %v", err)
+			if to, err := os.Readlink(filepath.Join(out, child)); err != nil || to != victim {
+				t.Fatalf("the link %s was touched: %q, %v", child, to, err)
 			}
+			runDirBelow(t, stdout, out)
 		})
 	}
 }
 
-// An entry of -out that cannot be made anew stops verify before any build:
-// going on would write through whatever is left there.
-func TestVerifyRefusesWhenAnEntryCannotBeMadeAnew(t *testing.T) {
-	for _, c := range []struct {
-		name   string
-		remove func(string) error
-		mk     func(string, os.FileMode) error
-	}{
-		{"a screenshot", func(p string) error {
-			if strings.HasSuffix(p, ".png") {
-				return errors.New("busy")
-			}
-			return os.RemoveAll(p)
-		}, os.Mkdir},
-		{"a directory", func(p string) error {
-			if !strings.HasSuffix(p, ".png") {
-				return errors.New("busy")
-			}
-			return os.RemoveAll(p)
-		}, os.Mkdir},
-		{"the new directory", os.RemoveAll, func(string, os.FileMode) error { return errors.New("busy") }},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			site, ref := sites(t)
-			oldRemove, oldMk := removeAll, mkdir
-			removeAll, mkdir = c.remove, c.mk
-			defer func() { removeAll, mkdir = oldRemove, oldMk }()
-			f := newFake(site, ref)
-			code, _, errs := verify(t, f, "-out", filepath.Join(t.TempDir(), "out"), site, ref)
-			if code != 1 || !strings.Contains(errs, "busy") {
-				t.Fatalf("exit %d: %s", code, errs)
-			}
-			if len(f.calls) != 0 {
-				t.Fatal("built before refusing")
-			}
-		})
+// runDirBelow is the directory verify reported rendering in, which must be a
+// new directory directly below parent.
+func runDirBelow(t *testing.T, stdout, parent string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(stdout, "(builds and renders in ")
+	dir, _, ok2 := strings.Cut(rest, ")\n")
+	if !ok || !ok2 {
+		t.Fatalf("no render directory reported:\n%s", stdout)
+	}
+	if filepath.Dir(dir) != parent || !strings.HasPrefix(filepath.Base(dir), "landingkit-") {
+		t.Fatalf("render directory %s is not a landingkit-* directory directly below %s", dir, parent)
+	}
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		t.Fatalf("render directory %s: %v", dir, err)
+	}
+	return dir
+}
+
+// What -out already holds under the names verify uses is left as it is: it
+// may be the user's sources or a clone, and deleting it loses work (security
+// review of #63, N1).
+func TestVerifyLeavesWhatOutHoldsUntouched(t *testing.T) {
+	site, ref := sites(t)
+	out := t.TempDir()
+	keep := map[string]string{
+		filepath.Join("site", "index.md"):     "my sources",
+		filepath.Join("ref", ".git", "HEAD"):  "ref: refs/heads/main",
+		"site-light.png":                      "not a render",
+		filepath.Join("landingkit-x", "keep"): "an earlier run",
+	}
+	for name, body := range keep {
+		p := filepath.Join(out, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, stdout, errs := verify(t, newFake(site, ref), "-out", out, site, ref)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	for name, body := range keep {
+		got, err := os.ReadFile(filepath.Join(out, name))
+		if err != nil || string(got) != body {
+			t.Fatalf("%s was touched: now %d bytes, %v", name, len(got), err)
+		}
+	}
+	run := runDirBelow(t, stdout, out)
+	if _, err := os.Stat(filepath.Join(run, "site", "index.html")); err != nil {
+		t.Fatalf("the build did not land in the run directory: %v", err)
+	}
+}
+
+// A run directory that cannot be made stops verify before any build. Going on
+// would build into the working directory, so the test runs in a temporary one
+// (a mutant that goes on must not write into the repository).
+func TestVerifyRefusesWhenTheRunDirectoryCannotBeMade(t *testing.T) {
+	site, ref := sites(t)
+	t.Chdir(t.TempDir())
+	old := mkdirTemp
+	mkdirTemp = func(string, string) (string, error) { return "", errors.New("busy") }
+	defer func() { mkdirTemp = old }()
+	f := newFake(site, ref)
+	code, _, errs := verify(t, f, "-out", filepath.Join(t.TempDir(), "out"), site, ref)
+	if code != 1 || !strings.Contains(errs, "busy") {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	if len(f.calls) != 0 {
+		t.Fatal("built before refusing")
 	}
 }
 
@@ -606,9 +642,9 @@ func TestVerifyOutputDirectory(t *testing.T) {
 		if code := run([]string{"verify", "-pixels=false", site, ref}, &out, &errb); code != 0 {
 			t.Fatalf("exit %d: %s", code, errb.String())
 		}
-		if !strings.Contains(out.String(), "(builds and renders in "+filepath.Join(tmp, "landingkit-")) {
-			t.Fatalf("not under TMPDIR %s:\n%s", tmp, out.String())
-		}
+		// Directly below TMPDIR: the temporary directory is the run's own,
+		// so no second one is made inside it.
+		runDirBelow(t, out.String(), tmp)
 	})
 
 	t.Run("temporary directory fails", func(t *testing.T) {

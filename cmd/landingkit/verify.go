@@ -54,9 +54,7 @@ var (
 	evalSymlinks = filepath.EvalSymlinks
 	parentDir    = filepath.Dir
 
-	removeAll = os.RemoveAll
-	mkdir     = os.Mkdir
-	mkdirAll  = os.MkdirAll
+	mkdirAll = os.MkdirAll
 )
 
 // chromeCandidates are tried in order when -chrome is not given.
@@ -90,7 +88,7 @@ func cmdVerify(args []string, stdout, stderr io.Writer) int {
 	hugo := fs.String("hugo", "hugo", "the Hugo command, words split on spaces (e.g. \"pkgx hugo@0.167.0\")")
 	chrome := fs.String("chrome", "", "the Chrome binary for the pixel check (default: the first one found)")
 	pixels := fs.Bool("pixels", true, "also render both pages in headless Chrome and compare the background")
-	out := fs.String("out", "", "where builds and renders go (default: a new temporary directory); refused inside a git work tree")
+	out := fs.String("out", "", "the directory below which each run creates a new landingkit-* directory for its builds and renders (default: a new temporary directory); refused inside a git work tree")
 	fs.Usage = func() {
 		fmt.Fprint(stderr, "usage: landingkit verify [flags] <site> <ref-site>\n")
 		fs.PrintDefaults()
@@ -135,7 +133,8 @@ func (v *verifier) prepare(pixels bool) error {
 			return errors.New("no Chrome found for the pixel check: pass -chrome, or -pixels=false to run the text check alone")
 		}
 	}
-	if v.out == "" {
+	made := v.out == ""
+	if made {
 		d, err := mkdirTemp("", "landingkit-")
 		if err != nil {
 			return err
@@ -163,30 +162,21 @@ func (v *verifier) prepare(pixels bool) error {
 	if err := mkdirAll(abs, 0o755); err != nil {
 		return err
 	}
-	return v.fresh()
-}
-
-// fresh makes the entries verify writes through -out anew. An existing -out
-// may hold a site, ref or screenshot entry that is a symlink into a work tree
-// (a reused directory needs no adversary for that), and hugo or Chrome would
-// write through it; RemoveAll takes the link itself away, never its target,
-// and Mkdir refuses an entry that reappears, so every build and render lands
-// in a directory this run created, below the directory checked above.
-func (v *verifier) fresh() error {
-	for _, name := range []string{"site", "ref"} {
-		for _, theme := range []string{"light", "dark"} {
-			if err := removeAll(filepath.Join(v.out, name+"-"+theme+".png")); err != nil {
-				return err
-			}
-		}
-		dir := filepath.Join(v.out, name)
-		if err := removeAll(dir); err != nil {
-			return err
-		}
-		if err := mkdir(dir, 0o755); err != nil {
-			return err
-		}
+	// Every build and render goes into a directory this run creates below the
+	// one checked above. An existing -out may hold a site, ref or screenshot
+	// entry that is a symlink into a work tree (a reused directory needs no
+	// adversary for that), or the user's own sources or clone under those
+	// names: writing through the first publishes a render, deleting the second
+	// loses work. A new directory holds neither, and nothing in -out is
+	// touched. The default temporary directory is already that.
+	if made {
+		return nil
 	}
+	run, err := mkdirTemp(abs, "landingkit-")
+	if err != nil {
+		return err
+	}
+	v.out = run
 	return nil
 }
 
