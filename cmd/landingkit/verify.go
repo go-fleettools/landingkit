@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image/png"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -397,6 +398,29 @@ var (
 	probePoint = regexp.MustCompile(`^(\d+),(\d+)$`)
 )
 
+// afterRemove runs between writeNew's remove and its create: a test puts an
+// entry there, as a racer would, to show that O_EXCL refuses it.
+var afterRemove = func(string) {}
+
+// writeNew writes data to a file it creates at p. The build that put the page
+// next to it can also have put an entry named p there -- a link copied from a
+// site's static/ into a work tree, say -- and os.WriteFile would write through
+// it. The entry is removed (the link itself, never its target) and the file
+// is created with O_EXCL, which refuses whatever stands at p by then instead
+// of following it.
+func writeNew(p string, data []byte) error {
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	afterRemove(p)
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
+}
+
 // probe returns the candidate points where the page paints nothing but its
 // background, in the given theme.
 func (v *verifier) probe(name string, dark bool) ([][2]int, error) {
@@ -423,7 +447,7 @@ func (v *verifier) probe(name string, dark bool) ([][2]int, error) {
 		page += js.String()
 	}
 	probePage := filepath.Join(dir, "landingkit-probe.html")
-	if err := os.WriteFile(probePage, []byte(page), 0o644); err != nil {
+	if err := writeNew(probePage, []byte(page)); err != nil {
 		return nil, err
 	}
 	theme := themeName(dark)
