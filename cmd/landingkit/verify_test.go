@@ -42,6 +42,7 @@ type fake struct {
 	shotErr    bool   // the screenshot fails, the probe does not
 	lockRef    bool   // the ref's directory turns read-only at the first Chrome run
 	locked     string // the directory lockRef made read-only, for the cleanup
+	probeLink  string // non-empty: "hugo" also emits landingkit-probe.html as a link to this
 	probeHTML  map[string]string
 }
 
@@ -73,6 +74,11 @@ func (f *fake) run(name string, args ...string) ([]byte, error) {
 	}
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		return nil, err
+	}
+	if f.probeLink != "" {
+		if err := os.Symlink(f.probeLink, filepath.Join(dst, "landingkit-probe.html")); err != nil {
+			return nil, err
+		}
 	}
 	return nil, os.WriteFile(filepath.Join(dst, "index.html"), []byte(f.html[src]), 0o644)
 }
@@ -808,6 +814,67 @@ func TestProbeWithoutAPage(t *testing.T) {
 	v := verifier{out: t.TempDir(), chrome: "fake-chrome"}
 	if _, err := v.probe("site", false); err == nil || !strings.Contains(err.Error(), "index.html") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A build can emit a landingkit-probe.html of its own -- Hugo copies a link
+// in a site's static/ as a link -- and the probe page must replace that entry,
+// never write through it into what it points at (security re-review of #63,
+// N2).
+func TestVerifyDoesNotWriteTheProbeThroughALink(t *testing.T) {
+	site, ref := sites(t)
+	victim := filepath.Join(t.TempDir(), "victim.html")
+	if err := os.WriteFile(victim, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := newFake(site, ref)
+	f.probeLink = victim
+	code, out, errs := verify(t, f, site, ref)
+	if code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, out, errs)
+	}
+	if b, err := os.ReadFile(victim); err != nil || string(b) != "mine" {
+		t.Fatalf("the link's target was written: now %d bytes, err %v", len(b), err)
+	}
+}
+
+func TestWriteNew(t *testing.T) {
+	d := t.TempDir()
+	victim := filepath.Join(d, "victim")
+	if err := os.WriteFile(victim, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(d, "page.html")
+	if err := os.Symlink(victim, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeNew(p, []byte("probe")); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("%s is not a regular file now: %v %v", p, fi, err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "probe" {
+		t.Fatalf("page holds %q", b)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "mine" {
+		t.Fatalf("the link's target was written: %q", b)
+	}
+	// A second write replaces the file the first made (one per theme).
+	if err := writeNew(p, []byte("again")); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "again" {
+		t.Fatalf("page holds %q", b)
+	}
+	// An entry that cannot be removed is an error, reported as the removal's,
+	// not left to O_EXCL.
+	full := filepath.Join(d, "full")
+	if err := os.MkdirAll(filepath.Join(full, "child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeNew(full, nil); err == nil || !strings.HasPrefix(err.Error(), "remove ") {
+		t.Fatalf("err = %v, want the removal's", err)
 	}
 }
 
