@@ -884,9 +884,11 @@ reports its viewport; the first probe learns the difference and every later
 one asks for a window that much taller, so the probe and the screenshot lay
 the page out at 1280 x 2400 both.
 
-Builds and screenshots go to a new temporary directory, or `-out`; either is
-**refused inside a git work tree**, because a `.gitignore` entry does not stop
-`git add -f` or a fresh clone from publishing a render.
+Builds and screenshots go to a new temporary directory, or to a new
+`landingkit-*` directory that each run creates below `-out` (nothing already in
+`-out` is written through or removed); either is **refused inside a git work
+tree**, because a `.gitignore` entry does not stop `git add -f` or a fresh
+clone from publishing a render.
 
 CI proves both directions on every pull request, with real Hugo and real
 Chrome: `example/` against itself must pass; a copy of it with a tall

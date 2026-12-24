@@ -50,6 +50,11 @@ var runCmd = func(name string, args ...string) ([]byte, error) {
 var (
 	mkdirTemp = os.MkdirTemp
 	absPath   = filepath.Abs
+
+	evalSymlinks = filepath.EvalSymlinks
+	parentDir    = filepath.Dir
+
+	mkdirAll = os.MkdirAll
 )
 
 // chromeCandidates are tried in order when -chrome is not given.
@@ -83,7 +88,7 @@ func cmdVerify(args []string, stdout, stderr io.Writer) int {
 	hugo := fs.String("hugo", "hugo", "the Hugo command, words split on spaces (e.g. \"pkgx hugo@0.167.0\")")
 	chrome := fs.String("chrome", "", "the Chrome binary for the pixel check (default: the first one found)")
 	pixels := fs.Bool("pixels", true, "also render both pages in headless Chrome and compare the background")
-	out := fs.String("out", "", "where builds and renders go (default: a new temporary directory); refused inside a git work tree")
+	out := fs.String("out", "", "the directory below which each run creates a new landingkit-* directory for its builds and renders (default: a new temporary directory); refused inside a git work tree")
 	fs.Usage = func() {
 		fmt.Fprint(stderr, "usage: landingkit verify [flags] <site> <ref-site>\n")
 		fs.PrintDefaults()
@@ -128,7 +133,8 @@ func (v *verifier) prepare(pixels bool) error {
 			return errors.New("no Chrome found for the pixel check: pass -chrome, or -pixels=false to run the text check alone")
 		}
 	}
-	if v.out == "" {
+	made := v.out == ""
+	if made {
 		d, err := mkdirTemp("", "landingkit-")
 		if err != nil {
 			return err
@@ -143,7 +149,59 @@ func (v *verifier) prepare(pixels bool) error {
 	if tree := workTree(abs); tree != "" {
 		return fmt.Errorf("%s is inside the git work tree %s: renders go outside every repository", abs, tree)
 	}
-	return os.MkdirAll(abs, 0o755)
+	// A lexical walk does not see through a symlink: a directory reached by
+	// a link outside a work tree can be physically inside one (and a
+	// relative -out under a symlinked working directory is exactly that).
+	real, err := resolveExisting(abs)
+	if err != nil {
+		return fmt.Errorf("%s: cannot tell whether it is inside a git work tree: %v", abs, err)
+	}
+	if tree := workTree(real); tree != "" {
+		return fmt.Errorf("%s is inside the git work tree %s (through a symlink): renders go outside every repository", abs, tree)
+	}
+	if err := mkdirAll(abs, 0o755); err != nil {
+		return err
+	}
+	// Every build and render goes into a directory this run creates below the
+	// one checked above. An existing -out may hold a site, ref or screenshot
+	// entry that is a symlink into a work tree (a reused directory needs no
+	// adversary for that), or the user's own sources or clone under those
+	// names: writing through the first publishes a render, deleting the second
+	// loses work. A new directory holds neither, and nothing in -out is
+	// touched. The default temporary directory is already that.
+	if made {
+		return nil
+	}
+	run, err := mkdirTemp(abs, "landingkit-")
+	if err != nil {
+		return err
+	}
+	v.out = run
+	return nil
+}
+
+// resolveExisting is p with symlinks resolved in its longest existing
+// prefix; the part that does not exist yet is appended unchanged. It answers
+// an error, never a path, when it cannot resolve: an empty or unchanged path
+// would be taken by workTree for "no work tree" and let the caller go on.
+func resolveExisting(p string) (string, error) {
+	rest := ""
+	dir := p
+	// The root guard ends the walk; the pass bound only keeps a lost guard
+	// from looping.
+	for range len(p) + 1 {
+		real, err := evalSymlinks(dir)
+		if err == nil {
+			return filepath.Join(real, rest), nil
+		}
+		parent := parentDir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("no prefix of the path can be resolved: %v", err)
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
+	}
+	return "", errors.New("the path walk did not reach the root")
 }
 
 // workTree is the nearest directory at or above dir holding a .git, or "".
