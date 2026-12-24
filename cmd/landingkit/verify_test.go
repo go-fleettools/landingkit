@@ -521,6 +521,23 @@ func TestVerifyRefusesWhenAnEntryCannotBeMadeAnew(t *testing.T) {
 	}
 }
 
+// The error of making -out is the one reported: going on would report a
+// later, misleading failure of an entry below it instead.
+func TestVerifyReportsTheOutputDirectoryError(t *testing.T) {
+	site, ref := sites(t)
+	old := mkdirAll
+	mkdirAll = func(string, os.FileMode) error { return errors.New("disk full") }
+	defer func() { mkdirAll = old }()
+	f := newFake(site, ref)
+	code, _, errs := verify(t, f, "-out", filepath.Join(t.TempDir(), "out"), site, ref)
+	if code != 1 || !strings.Contains(errs, "disk full") {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	if len(f.calls) != 0 {
+		t.Fatal("built before refusing")
+	}
+}
+
 func TestVerifyOutputDirectory(t *testing.T) {
 	site, ref := sites(t)
 

@@ -56,6 +56,7 @@ var (
 
 	removeAll = os.RemoveAll
 	mkdir     = os.Mkdir
+	mkdirAll  = os.MkdirAll
 )
 
 // chromeCandidates are tried in order when -chrome is not given.
@@ -159,7 +160,7 @@ func (v *verifier) prepare(pixels bool) error {
 	if tree := workTree(real); tree != "" {
 		return fmt.Errorf("%s is inside the git work tree %s (through a symlink): renders go outside every repository", abs, tree)
 	}
-	if err := os.MkdirAll(abs, 0o755); err != nil {
+	if err := mkdirAll(abs, 0o755); err != nil {
 		return err
 	}
 	return v.fresh()
