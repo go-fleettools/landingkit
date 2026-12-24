@@ -398,6 +398,10 @@ var (
 	probePoint = regexp.MustCompile(`^(\d+),(\d+)$`)
 )
 
+// afterRemove runs between writeNew's remove and its create: a test puts an
+// entry there, as a racer would, to show that O_EXCL refuses it.
+var afterRemove = func(string) {}
+
 // writeNew writes data to a file it creates at p. The build that put the page
 // next to it can also have put an entry named p there -- a link copied from a
 // site's static/ into a work tree, say -- and os.WriteFile would write through
@@ -408,6 +412,7 @@ func writeNew(p string, data []byte) error {
 	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	afterRemove(p)
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err

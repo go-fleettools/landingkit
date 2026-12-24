@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -875,6 +876,29 @@ func TestWriteNew(t *testing.T) {
 	}
 	if err := writeNew(full, nil); err == nil || !strings.HasPrefix(err.Error(), "remove ") {
 		t.Fatalf("err = %v, want the removal's", err)
+	}
+}
+
+// A link put at the path between the remove and the create, as a racer would,
+// is refused by O_EXCL rather than written through.
+func TestWriteNewRefusesARacedLink(t *testing.T) {
+	d := t.TempDir()
+	victim := filepath.Join(d, "victim")
+	if err := os.WriteFile(victim, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { afterRemove = func(string) {} })
+	afterRemove = func(p string) {
+		if err := os.Symlink(victim, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := writeNew(filepath.Join(d, "page.html"), []byte("probe"))
+	if !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("err = %v, want the create refused", err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "mine" {
+		t.Fatalf("the raced link's target was written: %q", b)
 	}
 }
 
