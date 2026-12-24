@@ -792,7 +792,7 @@ func TestVerifyProbeFailures(t *testing.T) {
 		{"narrow", func(f *fake) { f.narrow = true }, "the probe's viewport is 800x2313, the screenshot's 1280x2400"},
 		{"stuck", func(f *fake) { f.stuck = true }, "the probe's viewport is 1280x2313, the screenshot's 1280x2400"},
 		{"screenshot fails", func(f *fake) { f.shotErr = true }, "rendering site light: exit 1\nno screenshot today"},
-		{"probe page cannot be written", func(f *fake) { f.lockRef = true }, "landingkit-probe.html"},
+		{"probe page cannot be written", func(f *fake) { f.lockRef = true }, "landingkit-probe.html: permission denied"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFake(site, ref)
